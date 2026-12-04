@@ -246,12 +246,57 @@ dialog input[type=text] {
 ::highlight(ai-target) { background-color: var(--sel); text-decoration: underline 2px var(--accent); }
 .ai-actions { display: flex; align-items: center; gap: 6px; }
 #ai-note { color: var(--muted); margin-left: 6px; }
-#ai-btn {
+#ai-btn, #chat-btn {
   border: 0; background: transparent; color: var(--muted); font: inherit; padding: 0 6px;
   border-radius: 4px; cursor: pointer;
 }
-#ai-btn:hover { background: var(--hover); color: var(--fg); }
+#ai-btn:hover, #chat-btn:hover { background: var(--hover); color: var(--fg); }
 #ai-btn[hidden] { display: none; }
+select.ai-model {
+  height: 28px; max-width: 150px; padding: 0 4px; font: inherit; color: var(--fg);
+  background: var(--bg); border: 1px solid var(--border); border-radius: 6px; cursor: pointer;
+}
+
+/* Chat with Claude (Ctrl+Shift+J): a panel on the right */
+#chat-panel {
+  width: 390px; flex: 0 0 390px; display: flex; flex-direction: column; min-height: 0;
+  background: var(--side-bg); border-left: 1px solid var(--border); font-size: 13px;
+}
+#chat-panel[hidden], #chat-panel button[hidden] { display: none; }
+.chat-head { display: flex; align-items: center; gap: 6px; padding: 6px 8px 6px 12px; border-bottom: 1px solid var(--border); }
+.chat-title { font-weight: 600; margin-right: auto; white-space: nowrap; }
+#chat-panel button {
+  height: 28px; min-width: 28px; padding: 0 10px; font: inherit; color: var(--fg); cursor: pointer;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 6px;
+}
+#chat-panel button:hover { background: var(--hover); }
+#chat-panel button:disabled { opacity: .45; cursor: default; }
+#chat-panel button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+#chat-panel button.x { border-color: transparent; background: transparent; font-size: 16px; }
+#chat-log { flex: 1; overflow: auto; padding: 10px 12px; display: flex; flex-direction: column; gap: 10px; }
+.chat-empty { color: var(--muted); padding: 8px 2px; line-height: 1.5; }
+.chat-msg { border-radius: 8px; padding: 8px 10px; overflow-wrap: anywhere; }
+.chat-msg.user { align-self: flex-end; max-width: 88%; background: var(--sel); white-space: pre-wrap; }
+.chat-msg.assistant { background: var(--bg); border: 1px solid var(--border); }
+.chat-msg .chat-body { font-size: 13.5px; }
+.chat-msg .chat-body > :first-child { margin-top: 0; }
+.chat-msg .chat-body > :last-child { margin-bottom: 0; }
+.chat-msg .chat-body h1 { font-size: 1.4em; } .chat-msg .chat-body h2 { font-size: 1.25em; } .chat-msg .chat-body h3 { font-size: 1.1em; }
+.chat-msg.streaming .chat-body::after { content: "▍"; color: var(--accent); animation: ai-blink 1s steps(1) infinite; }
+.chat-status { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.chat-status.error { color: var(--caution); white-space: pre-wrap; }
+.chat-status:empty { display: none; }
+.chat-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.chat-actions button { height: 26px !important; padding: 0 8px !important; font-size: 12px !important; }
+.chat-foot { border-top: 1px solid var(--border); padding: 8px; display: flex; flex-direction: column; gap: 6px; }
+.chat-opts { display: flex; gap: 14px; color: var(--muted); font-size: 12px; }
+.chat-opts label { display: flex; align-items: center; gap: 4px; cursor: pointer; }
+.chat-row { display: flex; align-items: flex-end; gap: 6px; }
+#chat-input {
+  flex: 1; min-width: 0; resize: none; max-height: 30vh; padding: 5px 8px; font: inherit; line-height: 1.45;
+  background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 6px;
+}
+#chat-input:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 
 /* Markdown body */
 .markdown-body { line-height: 1.6; word-wrap: break-word; }
@@ -411,7 +456,7 @@ body:not(.mode-read) .markdown-body .mermaid-block:hover { background: var(--hov
 #callout-menu button:hover { background: var(--hover); }
 
 @media print {
-  #menubar, .mb-drop, #tabs, #format-bar, #find-bar, #ai-bar, #table-tools, .front-matter, #status, #editor-pane, #sidebar, #sb-toggle { display: none !important; }
+  #menubar, .mb-drop, #tabs, #format-bar, #find-bar, #ai-bar, #chat-panel, #table-tools, .front-matter, #status, #editor-pane, #sidebar, #sb-toggle { display: none !important; }
   #workspace { display: block; }
   #preview-pane { display: block !important; overflow: visible; }
   body { background: #fff; color: #000; display: block; }

@@ -2963,17 +2963,18 @@
       count(/`/g) % 2 === 0 && count(/(?<!\\)\$/g) % 2 === 0 && count(/\[/g) === count(/\]/g) && count(/\(/g) === count(/\)/g);
   }
 
-  // -> { doc, start, end } in the current Markdown, or { error }
-  function aiTarget() {
+  // -> { doc, start, end } in the current Markdown, or { error }. sel: like aiSel (a collapsed
+  // range, or start === end, gives a place in the Markdown)
+  function aiTarget(sel = aiSel) {
     if (mode !== 'read') syncFromRich();
     const doc = editor.value;
-    if (!aiSel) return { doc, start: 0, end: doc.length, whole: true };
+    if (!sel) return { doc, start: 0, end: doc.length, whole: true };
     let start, end;
-    if (aiSel.kind === 'src') {
-      ({ start, end } = aiSel);
+    if (sel.kind === 'src') {
+      ({ start, end } = sel);
       if (end > doc.length) return { error: 'The selection has changed. Select the text again.' };
     } else {
-      const r = aiSel.range;
+      const r = sel.range;
       if (!preview.contains(r.startContainer) || !preview.contains(r.endContainer)) return { error: 'The selection has changed. Select the text again.' };
       // the same path to each end of the selection in a copy of the page, then mark both ends
       const pathTo = (n) => { const p = []; while (n !== preview) { p.unshift([...n.parentNode.childNodes].indexOf(n)); n = n.parentNode; } return p; };
@@ -3087,7 +3088,7 @@
     aiStatus('Claude is writing…');
     aiShowButtons(true);
     aiSetBusy(true);
-    window.api.aiRun({ id: aiReq.id, instruction, text, documentText: tg.whole ? null : tg.doc });
+    window.api.aiRun({ id: aiReq.id, kind: 'edit', instruction, text, documentText: tg.whole ? null : tg.doc });
   }
   function aiShowButtons(on) {
     for (const id of ['ai-accept', 'ai-insert', 'ai-copy']) $(id).hidden = !on;
@@ -3118,27 +3119,32 @@
     r.result = aiClean(m.text != null ? m.text : r.answer, r.original);
     aiShowDiff(r.original, r.result);
     const same = r.result === r.original;
-    aiStatus(same ? 'Claude suggests no changes.' : r.whole ? 'Suggested change to the whole document:' : 'Suggested change to the selection:');
+    aiStatus((same ? 'Claude suggests no changes.' : r.whole ? 'Suggested change to the whole document:' : 'Suggested change to the selection:') + aiMeta(m));
     $('ai-accept').disabled = same;
     $('ai-insert').disabled = false;
     if (!same) $('ai-accept').focus(); else aiInput.focus();
   });
 
+  function aiErrorText(err) {
+    if (err === 'not-found') {
+      return 'PageSmithMD can\'t find Claude Code on this computer. Install Claude Code, run "claude" once in a terminal to sign in, then try again.' +
+        ' (If it is installed somewhere unusual, put the path to claude.exe in settings.json as "claudePath".)';
+    }
+    if (/not logged in|\/login|authenticat|unauthori[sz]ed|invalid api key/i.test(err)) {
+      return 'Claude Code isn\'t signed in. Open a terminal, run "claude" and sign in (type /login), then try again.';
+    }
+    if (/model/i.test(err) && /not (found|available|supported)|invalid|unknown|access/i.test(err)) {
+      return 'Claude couldn\'t use the model you picked: ' + String(err).slice(0, 300) + '\nPick another model in the list (Default always works).';
+    }
+    return 'Claude couldn\'t answer: ' + String(err).slice(0, 600);
+  }
   function aiError(err) {
     $('ai-result').hidden = false;
     aiShowButtons(false);
     aiDiff.textContent = '';
     if (aiReq && aiReq.instruction) $('ai-retry').hidden = false;
-    if (err === 'not-found') {
-      aiStatus('PageSmithMD can\'t find Claude Code on this computer. Install Claude Code, run "claude" once in a terminal to sign in, then try again.' +
-        ' (If it is installed somewhere unusual, put the path to claude.exe in settings.json as "claudePath".)', true);
-      $('ai-retry').hidden = false;
-      aiChecked = null;
-    } else if (/not logged in|\/login|authenticat|unauthori[sz]ed|invalid api key/i.test(err)) {
-      aiStatus('Claude Code isn\'t signed in. Open a terminal, run "claude" and sign in (type /login), then try again.', true);
-    } else {
-      aiStatus('Claude couldn\'t answer: ' + String(err).slice(0, 600), true);
-    }
+    aiStatus(aiErrorText(err), true);
+    if (err === 'not-found') { $('ai-retry').hidden = false; aiChecked = null; }
   }
 
   // Tidy the answer: no code fence around it, and the same blank space at each end as the text it replaces
@@ -3223,6 +3229,14 @@
     previewPane.scrollTop = keep;
     updateTitle();
   }
+  // doc with text added as its own block after the paragraph that pos is in
+  function aiInsertAfter(doc, pos, text) {
+    let at = pos >= doc.length ? doc.length : doc.indexOf('\n\n', pos);
+    if (at < 0) at = doc.length;
+    const before = doc.slice(0, at).replace(/\s+$/, '');
+    const after = doc.slice(at).replace(/^\s+/, '');
+    return before + (before ? '\n\n' : '') + text.trim() + '\n' + (after ? '\n' + after : '');
+  }
   function aiApply(how) {
     const r = aiReq;
     if (!r || r.result == null || r.tab !== active) return;
@@ -3238,12 +3252,7 @@
     }
     let next;
     if (how === 'insert') {
-      // after the paragraph the selection ends in
-      let at = r.whole ? doc.length : doc.indexOf('\n\n', end);
-      if (at < 0) at = doc.length;
-      const before = doc.slice(0, at).replace(/\s+$/, '');
-      const after = doc.slice(at).replace(/^\s+/, '');
-      next = before + (before ? '\n\n' : '') + r.result.trim() + '\n' + (after ? '\n' + after : '');
+      next = aiInsertAfter(doc, r.whole ? doc.length : end, r.result);
     } else {
       next = doc.slice(0, start) + r.result + doc.slice(end);
     }
@@ -3271,7 +3280,7 @@
     return true;
   }
   document.addEventListener('keydown', (e) => {
-    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && !aiBar.contains(e.target) && aiTryUndo()) {
+    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && !aiBar.contains(e.target) && e.target !== $('chat-input') && aiTryUndo()) {
       e.preventDefault();
       e.stopPropagation();
     }
@@ -3322,6 +3331,303 @@
     }
   });
 
+
+  // ---- which model answers (both the prompt bar and the chat panel) ----
+  const MODEL_NAMES = { '': 'Default model', fable: 'Fable', opus: 'Opus', sonnet: 'Sonnet', haiku: 'Haiku' };
+  const modelSelects = [$('ai-model'), $('chat-model')];
+  let aiModel = '';
+  function aiShowModel(m) {
+    aiModel = m || '';
+    for (const sel of modelSelects) {
+      sel.querySelectorAll('option.mine').forEach((o) => o.remove());
+      if (!(aiModel in MODEL_NAMES)) {
+        const o = document.createElement('option');
+        o.value = aiModel; o.textContent = aiModel; o.className = 'mine';
+        sel.insertBefore(o, sel.querySelector('option[value="custom"]'));
+      }
+      sel.value = aiModel;
+    }
+  }
+  for (const sel of modelSelects) {
+    sel.addEventListener('change', async () => {
+      let m = sel.value;
+      if (m === 'custom') {
+        sel.value = aiModel;
+        const got = await ask('Model name, as Claude Code knows it (e.g. claude-sonnet-5-5, or a short name like sonnet)', aiModel in MODEL_NAMES ? '' : aiModel);
+        if (!got || !got[0]) return;
+        m = got[0];
+        if (!/^[A-Za-z0-9][A-Za-z0-9._\-[\]]{0,79}$/.test(m)) { $('saved').textContent = 'That isn\'t a model name'; return; }
+      }
+      aiShowModel(m);
+      window.api.aiSetModel(m || null);
+    });
+  }
+  // "claude-sonnet-5-5" -> "Sonnet 5.5"
+  function modelName(id) {
+    const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)/i.exec(id || '');
+    return m ? m[1][0].toUpperCase() + m[1].slice(1) + ' ' + m[2] + (m[3] ? '.' + m[3] : '') : (id || '');
+  }
+  // "  (Sonnet 5.5, with your instructions)" for a finished answer
+  function aiMeta(m) {
+    const bits = [];
+    if (m.model) bits.push(modelName(m.model));
+    if (m.instructions) bits.push('with your instructions');
+    return bits.length ? '  (' + bits.join(', ') + ')' : '';
+  }
+
+  // ---------- Chat with Claude (Ctrl+Shift+J) ----------
+  // A panel on the right for questions and answers. Claude may search the web here (and only
+  // here). Answers can be copied or added to the document. The chat lives only in memory: it is
+  // gone when PageSmithMD closes.
+  const chatPanel = $('chat-panel');
+  const chatLog = $('chat-log');
+  const chatInput = $('chat-input');
+  const chatHistory = []; // [{ role, text }] of finished questions and answers
+  let chatReq = null;
+  let chatCaret = null;   // where the cursor last was in the document: { tab, sel }
+  const chatOpen = () => !chatPanel.hidden;
+
+  // remember the cursor in the document, for "Insert at cursor"
+  function chatNoteCaret() {
+    const ae = document.activeElement;
+    if (ae === editor) {
+      chatCaret = { tab: active, sel: { kind: 'src', start: editor.selectionEnd, end: editor.selectionEnd } };
+    } else {
+      // (in Read view the page never has the focus, but a click still puts the selection in it)
+      const s = window.getSelection();
+      if (s.rangeCount && preview.contains(s.getRangeAt(0).commonAncestorContainer)) {
+        const r = s.getRangeAt(0).cloneRange();
+        r.collapse(false);
+        chatCaret = { tab: active, sel: { kind: 'rich', range: r } };
+      }
+    }
+  }
+  document.addEventListener('selectionchange', chatNoteCaret);
+  ['select', 'mouseup', 'keyup'].forEach((ev) => editor.addEventListener(ev, chatNoteCaret));
+
+  function chatShow() {
+    chatPanel.hidden = false;
+    chatInput.focus();
+  }
+  function chatHide() {
+    chatPanel.hidden = true;
+    if (mode === 'split' && lastTarget === 'src') editor.focus(); else preview.focus();
+  }
+  function chatAutoGrow() {
+    chatInput.style.height = 'auto';
+    chatInput.style.height = Math.min(chatInput.scrollHeight + 2, window.innerHeight * 0.3) + 'px';
+  }
+  chatInput.addEventListener('input', chatAutoGrow);
+  function chatSetBusy(busy) {
+    $('chat-send').hidden = busy;
+    $('chat-stop').hidden = !busy;
+  }
+  function chatScroll() { chatLog.scrollTop = chatLog.scrollHeight; }
+  function chatRender(el, text) {
+    el.innerHTML = DOMPurify.sanitize(marked.parse(text || ''));
+  }
+
+  function chatAddMsg(role, text) {
+    chatLog.querySelector('.chat-empty')?.remove();
+    const div = document.createElement('div');
+    div.className = 'chat-msg ' + role;
+    if (role === 'user') div.textContent = text;
+    else div.innerHTML = '<div class="chat-body markdown-body"></div><div class="chat-status"></div>';
+    chatLog.appendChild(div);
+    chatScroll();
+    return div;
+  }
+
+  function chatSend() {
+    const q = chatInput.value.trim();
+    if (!q) { chatInput.focus(); return; }
+    if (chatReq && chatReq.running) return;
+    if (mode !== 'read') syncFromRich();
+    const useDoc = $('chat-doc').checked && !!active;
+    chatAddMsg('user', q);
+    const el = chatAddMsg('assistant', '');
+    el.classList.add('streaming');
+    chatReq = { id: aiNextId++, question: q, el, answer: '', running: true, rendering: false, searched: false };
+    el.querySelector('.chat-status').textContent = 'Claude is thinking…';
+    chatInput.value = '';
+    chatAutoGrow();
+    chatSetBusy(true);
+    window.api.aiRun({ id: chatReq.id, kind: 'chat', question: q, history: chatHistory.slice(), documentText: useDoc ? editor.value : null, web: $('chat-web').checked });
+  }
+
+  function chatStop() {
+    const r = chatReq;
+    if (!r || !r.running) return;
+    window.api.aiStop(r.id);
+    r.running = false;
+    chatSetBusy(false);
+    r.el.classList.remove('streaming');
+    r.el.querySelector('.chat-status').textContent = 'Stopped.';
+    if (!r.answer) r.el.querySelector('.chat-body').remove();
+    chatInput.focus();
+  }
+
+  window.api.onAiEvent((m) => {
+    const r = chatReq;
+    if (!r || m.id !== r.id || !r.running) return;
+    const body = r.el.querySelector('.chat-body');
+    const st = r.el.querySelector('.chat-status');
+    if (m.type === 'text') {
+      r.answer += m.text;
+      if (!r.rendering) {
+        r.rendering = true;
+        requestAnimationFrame(() => { r.rendering = false; if (body.isConnected) { chatRender(body, r.answer); chatScroll(); } });
+      }
+      return;
+    }
+    if (m.type === 'tool') {
+      r.searched = r.searched || /web/i.test(m.name);
+      st.textContent = /fetch/i.test(m.name) ? 'Reading a web page…' : /search/i.test(m.name) ? 'Searching the web…' : 'Working…';
+      chatScroll();
+      return;
+    }
+    if (m.type !== 'done') return;
+    r.running = false;
+    chatSetBusy(false);
+    r.el.classList.remove('streaming');
+    if (m.error) {
+      st.classList.add('error');
+      st.textContent = aiErrorText(m.error);
+      if (!r.answer) body.remove(); else chatRender(body, r.answer);
+      chatScroll();
+      return;
+    }
+    // the final answer (without the "let me search…" said before a search)
+    const answer = String(m.text != null && m.text.trim() ? m.text : r.answer).trim();
+    r.answer = answer;
+    chatRender(body, answer);
+    chatHistory.push({ role: 'user', text: r.question }, { role: 'assistant', text: answer });
+    const bits = [];
+    if (m.model) bits.push(modelName(m.model));
+    if (r.searched) bits.push('searched the web');
+    if (m.instructions) bits.push('with your instructions');
+    st.textContent = bits.join(' · ');
+    const acts = document.createElement('div');
+    acts.className = 'chat-actions';
+    acts.innerHTML = '<button type="button" class="chat-copy" title="Copy the answer (as Markdown), to paste it anywhere">Copy</button>' +
+      '<button type="button" class="chat-add" data-where="end" title="Add the answer to the end of the document. Ctrl+Z in the document takes it out again">Add to end of document</button>' +
+      '<button type="button" class="chat-add" data-where="cursor" title="Add the answer after the paragraph where the cursor was in the document. Ctrl+Z in the document takes it out again">Insert at cursor</button>';
+    r.el.appendChild(acts);
+    r.el.dataset.answer = answer;
+    chatScroll();
+  });
+
+  // put an answer in the document: at the end, or after the paragraph where the cursor was
+  function chatInsert(text, where, btn) {
+    if (!active) return;
+    // where the cursor is, before Edit view redraws the page
+    const want = where === 'cursor' && chatCaret && chatCaret.tab === active;
+    const tg = want ? aiTarget(chatCaret.sel) : null;
+    const blockText = want && chatCaret.sel.kind === 'rich' ? chatBlockText(chatCaret.sel.range) : '';
+    if (!isEditable()) setMode('edit');
+    syncFromRich();
+    const doc = editor.value;
+    let next = null, note;
+    let pos = tg && !tg.error && tg.doc === doc ? tg.end : -1;
+    if (pos < 0 && blockText) pos = chatFindText(doc, blockText);
+    if (pos >= 0) { next = aiInsertAfter(doc, pos, text); note = 'Added after the paragraph with the cursor'; }
+    const atEnd = !next;
+    if (atEnd) {
+      next = doc.replace(/\s+$/, '') + (doc.trim() ? '\n\n' : '') + text.trim() + '\n';
+      note = where === 'cursor' ? 'The cursor wasn\'t in this document, so it was added at the end' : 'Added to the end of the document';
+    }
+    aiUndo = { tab: active, before: doc, after: next };
+    aiSetDoc(next);
+    if (atEnd) { previewPane.scrollTop = previewPane.scrollHeight; editor.scrollTop = editor.scrollHeight; }
+    $('saved').textContent = 'Claude\'s answer added. Ctrl+Z takes it out';
+    chatFlash(btn, 'Added ✓', note + '. Ctrl+Z in the document takes it out.');
+  }
+  // the text of the paragraph (list item, heading…) a place on the page is in
+  function chatBlockText(range) {
+    let n = range.startContainer;
+    if (n.nodeType === 3) n = n.parentNode;
+    const block = n.closest && n.closest('p, li, h1, h2, h3, h4, h5, h6, td, th, blockquote, pre, dd, dt');
+    return block && preview.contains(block) ? block.textContent : '';
+  }
+  // a place in the Markdown inside that paragraph: a run of its words found there just once
+  function chatFindText(doc, text) {
+    const w = text.split(/\s+/).filter(Boolean);
+    for (let size = Math.min(6, w.length); size >= 2; size--) {
+      for (let i = 0; i + size <= w.length; i++) {
+        const bit = w.slice(i, i + size).join(' ');
+        const at = doc.indexOf(bit);
+        if (at >= 0 && doc.indexOf(bit, at + 1) < 0) return at + bit.length;
+      }
+    }
+    return -1;
+  }
+  function chatFlash(btn, label, note) {
+    const old = btn.dataset.label || btn.textContent;
+    btn.dataset.label = old;
+    btn.textContent = label;
+    clearTimeout(btn.t);
+    btn.t = setTimeout(() => { btn.textContent = old; }, 2000);
+    const st = btn.closest('.chat-msg').querySelector('.chat-status');
+    if (note) {
+      if (st.dataset.meta == null) st.dataset.meta = st.textContent;
+      st.textContent = note;
+      clearTimeout(st.t);
+      st.t = setTimeout(() => { st.textContent = st.dataset.meta; }, 5000);
+    }
+  }
+
+  chatLog.addEventListener('click', async (e) => {
+    const a = e.target.closest('a');
+    if (a) {
+      e.preventDefault();
+      const href = a.getAttribute('href') || '';
+      if (/^(https?|mailto):/i.test(href)) window.api.openLink(href);
+      return;
+    }
+    const b = e.target.closest('button');
+    const msg = b && b.closest('.chat-msg');
+    if (!msg || msg.dataset.answer == null) return;
+    if (b.classList.contains('chat-copy')) {
+      let ok = true;
+      try { await navigator.clipboard.writeText(msg.dataset.answer); } catch (_) { ok = false; }
+      chatFlash(b, ok ? 'Copied ✓' : 'Couldn\'t copy', ok ? 'Paste it anywhere with Ctrl+V' : '');
+    } else if (b.classList.contains('chat-add')) {
+      chatInsert(msg.dataset.answer, b.dataset.where, b);
+    }
+  });
+  chatLog.addEventListener('mouseover', (e) => {
+    const a = e.target.closest('a');
+    if (a && !a.title) a.title = (a.getAttribute('href') || '') + '\nClick to open in your browser';
+  });
+
+  $('chat-btn').addEventListener('click', () => (chatOpen() ? chatHide() : chatShow()));
+  $('chat-close').addEventListener('click', chatHide);
+  $('chat-send').addEventListener('click', chatSend);
+  $('chat-stop').addEventListener('click', chatStop);
+  $('chat-new').addEventListener('click', () => {
+    chatStop();
+    chatReq = null;
+    chatHistory.length = 0;
+    chatLog.innerHTML = '<div class="chat-empty">New chat. Ask Claude a question.</div>';
+    chatInput.focus();
+  });
+  chatInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.isComposing) { e.preventDefault(); chatSend(); }
+  });
+  chatPanel.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    if (chatReq && chatReq.running) chatStop(); else chatHide();
+  });
+  // the prompt bar's Chat button: carry on in the chat panel with what was typed
+  $('ai-chat').addEventListener('click', () => {
+    const t = aiInput.value.trim();
+    if (t && !chatInput.value.trim()) { chatInput.value = t; aiInput.value = ''; aiAutoGrow(); }
+    aiHide();
+    chatShow();
+    chatAutoGrow();
+  });
+
   window.api.onOpenFile(openDoc);
   window.api.onCommand(async (cmd) => {
     switch (cmd) {
@@ -3347,6 +3653,7 @@
       case 'find': return openFind(false);
       case 'replace': return openFind(true);
       case 'ai-open': return aiOpen() && aiBar.contains(document.activeElement) && !aiReq ? aiHide() : aiShow();
+      case 'chat-toggle': return chatOpen() && chatPanel.contains(document.activeElement) ? chatHide() : chatShow();
     }
   });
 
@@ -3356,6 +3663,7 @@
     mdShortcuts = st.mdShortcuts !== false;
     preview.classList.toggle('ext-marks', st.markExternal !== false);
     autoSave = st.autoSave !== false;
+    aiShowModel(st.aiModel);
     setSidebar(st.sidebarOpen, false);
     recent = st.recent;
     renderRecent();

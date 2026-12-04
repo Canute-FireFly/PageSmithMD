@@ -59,6 +59,28 @@
       <article id="preview" class="markdown-body" spellcheck="true"></article>
     </section>
   </main>
+  <aside id="chat-panel" hidden aria-label="Chat with Claude">
+    <div class="chat-head">
+      <span class="chat-title">✦ Chat with Claude</span>
+      <select id="chat-model" class="ai-model" title="Which Claude model answers. Default: your Claude account's usual model. Opus is the most capable, Haiku the fastest" aria-label="Claude model"><option value="">Default model</option><option value="fable">Fable</option><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option><option value="custom">Other…</option></select>
+      <button type="button" id="chat-new" title="Start a new chat (this one is cleared)">New chat</button>
+      <button type="button" id="chat-close" class="x" title="Close the chat panel (Ctrl+Shift+J). The chat is kept until PageSmithMD closes" aria-label="Close">&times;</button>
+    </div>
+    <div id="chat-log" aria-live="polite">
+      <div class="chat-empty">Ask Claude a question, e.g. “find a good article about Markdown tables” or, with <b>Use this document</b> ticked, “what's missing from this?”.<br><br>Answers can be copied, or added to your document with one click. The chat is cleared when PageSmithMD closes.</div>
+    </div>
+    <div class="chat-foot">
+      <div class="chat-opts">
+        <label title="Send the open document with your question, so Claude can answer questions about it"><input type="checkbox" id="chat-doc"> Use this document</label>
+        <label title="Let Claude search the web and read web pages to answer (slower). It still can't see or change files on your computer"><input type="checkbox" id="chat-web" checked> Search the web</label>
+      </div>
+      <div class="chat-row">
+        <textarea id="chat-input" rows="2" placeholder="Ask Claude anything…" aria-label="Question for Claude" spellcheck="true"></textarea>
+        <button type="button" id="chat-send" class="primary" title="Send (Enter). Shift+Enter for a new line">Send</button>
+        <button type="button" id="chat-stop" hidden title="Stop (Esc)">Stop</button>
+      </div>
+    </div>
+  </aside>
   </div>
   <section id="ai-bar" hidden aria-label="Ask Claude">
     <div id="ai-result" hidden>
@@ -81,10 +103,12 @@
       <textarea id="ai-input" rows="1" placeholder="Ask Claude to change the text… e.g. “make this shorter”, “fix the spelling”, “turn this into a table”" aria-label="Instruction for Claude" spellcheck="true"></textarea>
       <button type="button" id="ai-send" class="primary" title="Send (Enter). Shift+Enter for a new line">Send</button>
       <button type="button" id="ai-stop" hidden title="Stop">Stop</button>
+      <select id="ai-model" class="ai-model" title="Which Claude model answers. Default: your Claude account's usual model. Opus is the most capable, Haiku the fastest" aria-label="Claude model"><option value="">Default model</option><option value="fable">Fable</option><option value="opus">Opus</option><option value="sonnet">Sonnet</option><option value="haiku">Haiku</option><option value="custom">Other…</option></select>
+      <button type="button" id="ai-chat" title="Ask a question in the chat panel instead (Ctrl+Shift+J)">Chat</button>
       <button type="button" id="ai-close" title="Close the prompt bar and go back to the document (Esc)" aria-label="Close">&times;</button>
     </div>
   </section>
-  <footer id="status"><span id="stats"></span><span class="status-right"><span id="saved"></span><button type="button" id="ai-btn" title="Ask Claude to change the selected text, or the whole document (Ctrl+J)">✦ Ask Claude</button><button type="button" id="theme-btn"></button></span></footer>
+  <footer id="status"><span id="stats"></span><span class="status-right"><span id="saved"></span><button type="button" id="ai-btn" title="Ask Claude to change the selected text, or the whole document (Ctrl+J)">✦ Ask Claude</button><button type="button" id="chat-btn" class="ai-foot-btn" title="Chat with Claude in a panel on the right (Ctrl+Shift+J)">Chat</button><button type="button" id="theme-btn"></button></span></footer>
 
   <dialog id="dlg">
     <form method="dialog" id="dlg-form">

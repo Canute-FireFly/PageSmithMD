@@ -40,6 +40,7 @@ contextBridge.exposeInMainWorld('api', {
   aiCheck: () => ipcRenderer.invoke('ai-check'),
   aiRun: (req) => ipcRenderer.send('ai-run', req),
   aiStop: (id) => ipcRenderer.send('ai-stop', id),
+  aiSetModel: (m) => ipcRenderer.send('ai-set-model', m),
   onAiEvent: (fn) => ipcRenderer.on('ai-event', (_e, m) => fn(m)),
   onOpenFile: (fn) => ipcRenderer.on('open-file', (_e, f) => fn(f)),
 });

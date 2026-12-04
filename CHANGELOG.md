@@ -12,8 +12,20 @@ and versions follow [Semantic Versioning](https://semver.org/).
   and is shown as a change (removed / added) to Replace, Insert after, Copy, Try again or Discard.
   Ctrl+Z straight after takes Claude's change out again. Stop (or Esc) halts it part-way.
   It uses the Claude Code command-line tool, which must be installed and signed in; Claude only
-  gets the text and has no tools, so it can't read or change files. Optional `claudePath` and
-  `aiModel` in settings.json.
+  gets the text and has no tools, so it can't read or change files. Optional `claudePath` in
+  settings.json.
+- **Choose the model** (Default, Fable, Opus, Sonnet, Haiku, or another by name) from a list on the
+  prompt bar or the chat panel. The choice is remembered, and each answer says which model wrote it.
+- **Chat with Claude** (Ctrl+Shift+J, Edit > Chat with Claude, or Chat in the status bar): a panel
+  on the right for questions and answers. Follow-up questions remember the chat. Claude can search
+  the web and read web pages here (only here), so it can find real articles and links. Tick
+  "Use this document" to ask about what you're writing. Each answer has Copy, Add to end of
+  document and Insert at cursor (after the paragraph with the cursor); Ctrl+Z takes it out again.
+  The chat is cleared when PageSmithMD closes.
+- **My instructions for Claude** (Edit menu): your standing preferences, such as "use British
+  spelling" or "no em dashes", kept in `%APPDATA%\PageSmithMD\claude-instructions.md` and sent with
+  every Ask Claude and chat request. It opens as an ordinary document; only the list under
+  "Instructions" is sent.
 
 ## [0.10.0] - 2026-11-27
 

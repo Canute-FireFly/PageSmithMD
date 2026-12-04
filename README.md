@@ -51,6 +51,10 @@ Markdown tidy underneath.
 - **Ctrl+J** opens a prompt bar: select some text (or nothing, for the whole document), say what you
   want ("make this shorter", "fix the spelling", "turn this into a table") and see the suggested
   change before you **Replace** or **Insert** it. Ctrl+Z takes it out again.
+- **Ctrl+Shift+J** opens a **chat panel** on the right: ask anything ("find a good article about
+  Markdown tables"), with web search, and add the answer to your document with one click.
+- **Pick the model** (Opus, Sonnet, Haiku…) from a list, and keep your own standing instructions
+  ("use British spelling") in **Edit > My instructions for Claude**.
 - Needs [Claude Code](https://claude.com/claude-code) installed and signed in (run `claude` once in
   a terminal). Without it, everything else works as normal.
 
@@ -96,7 +100,7 @@ Want a quick tour? Open [docs/example.md](docs/example.md) in PageSmithMD.
 | Read / Edit / Split | Ctrl+1 / Ctrl+2 / Ctrl+3 | | Next match | Enter or F3 |
 | Show or hide sidebar | Ctrl+Shift+L | | Paste as plain text | Ctrl+Shift+V |
 | Print | Ctrl+P | | Menus | Alt, then arrow keys |
-| Ask Claude | Ctrl+J | | | |
+| Ask Claude | Ctrl+J | | Chat with Claude | Ctrl+Shift+J |
 
 In a table: **Tab** / **Shift+Tab** move between cells and **Enter** moves down a row.
 
@@ -110,10 +114,14 @@ PageSmithMD doesn't collect or send any data. It only goes online to show pictur
 links from the web, when you open a link, and to check GitHub for a newer version (see below).
 
 **Ask Claude** sends the text you ask about (and, for a selection, the rest of the document as
-context) to Anthropic through your own Claude Code sign-in, only when you press Send. Claude Code is
-run with no tools, so it can't read or change your files. If Claude Code isn't found on your PATH,
-put the path to `claude.exe` in settings.json as `"claudePath"`; `"aiModel"` (e.g. `"sonnet"`)
-picks a model.
+context) to Anthropic through your own Claude Code sign-in, only when you press Send. The **chat
+panel** sends your question, the earlier messages of that chat and, only if you tick "Use this
+document", the open document. Both also send your instructions from
+`%APPDATA%\PageSmithMD\claude-instructions.md`. Claude Code is run with no tools that can read or
+change your files or run commands; in the chat panel only, it may search the web and read web pages
+(untick "Search the web" to stop that). Chats are kept in memory only and are gone when PageSmithMD
+closes. If Claude Code isn't found on your PATH, put the path to `claude.exe` in settings.json as
+`"claudePath"`.
 
 ## Updates
 The installed app checks GitHub for a new version a few seconds after it starts, and you can check

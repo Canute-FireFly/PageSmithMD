@@ -47,6 +47,13 @@ Markdown tidy underneath.
 - **Find and replace** (Ctrl+F / Ctrl+H) with match case and whole word.
 - **Reopen last session:** your files come back where you left them.
 
+**Ask Claude (optional)**
+- **Ctrl+J** opens a prompt bar: select some text (or nothing, for the whole document), say what you
+  want ("make this shorter", "fix the spelling", "turn this into a table") and see the suggested
+  change before you **Replace** or **Insert** it. Ctrl+Z takes it out again.
+- Needs [Claude Code](https://claude.com/claude-code) installed and signed in (run `claude` once in
+  a terminal). Without it, everything else works as normal.
+
 **Never lose work**
 - **Auto-save** a couple of seconds after you stop typing (can be turned off). It won't overwrite a
   file another program has changed.
@@ -89,6 +96,7 @@ Want a quick tour? Open [docs/example.md](docs/example.md) in PageSmithMD.
 | Read / Edit / Split | Ctrl+1 / Ctrl+2 / Ctrl+3 | | Next match | Enter or F3 |
 | Show or hide sidebar | Ctrl+Shift+L | | Paste as plain text | Ctrl+Shift+V |
 | Print | Ctrl+P | | Menus | Alt, then arrow keys |
+| Ask Claude | Ctrl+J | | | |
 
 In a table: **Tab** / **Shift+Tab** move between cells and **Enter** moves down a row.
 
@@ -100,6 +108,12 @@ exit normally.
 
 PageSmithMD doesn't collect or send any data. It only goes online to show pictures that a document
 links from the web, when you open a link, and to check GitHub for a newer version (see below).
+
+**Ask Claude** sends the text you ask about (and, for a selection, the rest of the document as
+context) to Anthropic through your own Claude Code sign-in, only when you press Send. Claude Code is
+run with no tools, so it can't read or change your files. If Claude Code isn't found on your PATH,
+put the path to `claude.exe` in settings.json as `"claudePath"`; `"aiModel"` (e.g. `"sonnet"`)
+picks a model.
 
 ## Updates
 The installed app checks GitHub for a new version a few seconds after it starts, and you can check

@@ -37,5 +37,9 @@ contextBridge.exposeInMainWorld('api', {
   removeRecent: (p) => ipcRenderer.send('remove-recent', p),
   onRecent: (fn) => ipcRenderer.on('recent', (_e, list) => fn(list)),
   onTheme: (fn) => ipcRenderer.on('theme', (_e, t) => fn(t)),
+  aiCheck: () => ipcRenderer.invoke('ai-check'),
+  aiRun: (req) => ipcRenderer.send('ai-run', req),
+  aiStop: (id) => ipcRenderer.send('ai-stop', id),
+  onAiEvent: (fn) => ipcRenderer.on('ai-event', (_e, m) => fn(m)),
   onOpenFile: (fn) => ipcRenderer.on('open-file', (_e, f) => fn(f)),
 });

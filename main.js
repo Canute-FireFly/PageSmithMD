@@ -13,7 +13,9 @@ if (!app.requestSingleInstanceLock()) {
 const SETTINGS_FILE = path.join(app.getPath('userData'), 'settings.json');
 const MAX_RECENT = 12;
 // session = the tabs open when the app last closed: [{ path, mode }], plus which one was active
-const defaults = { theme: 'system', sidebarOpen: true, recent: [], reopenSession: true, session: [], sessionActive: null, mdShortcuts: true, autoSave: true, markExternal: true, checkUpdates: true, skipVersion: null };
+const defaults = { theme: 'system', sidebarOpen: true, recent: [], reopenSession: true, session: [], sessionActive: null, mdShortcuts: true, autoSave: true, markExternal: true, checkUpdates: true, skipVersion: null,
+  // Ask Claude (Ctrl+J): claudePath = claude.exe/claude.cmd if it isn't found by itself; aiModel = e.g. "sonnet" (empty: Claude's default)
+  aiProvider: 'claude', claudePath: null, aiModel: null };
 let settings = { ...defaults };
 try {
   settings = { ...defaults, ...JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) };
@@ -347,6 +349,8 @@ function buildMenu() {
         { label: 'Find…', accelerator: 'CmdOrCtrl+F', click: () => send('find') },
         { label: 'Replace…', accelerator: 'CmdOrCtrl+H', click: () => send('replace') },
         { type: 'separator' },
+        { label: 'Ask Claude…', accelerator: 'CmdOrCtrl+J', click: () => send('ai-open') },
+        { type: 'separator' },
         {
           label: 'Markdown shortcuts while typing', type: 'checkbox', checked: settings.mdShortcuts,
           click: (item) => {
@@ -453,6 +457,7 @@ ipcMain.on('menu-click', (e, path) => {
 });
 
 // ---- IPC ----
+require('./ai').register({ ipcMain, app, settings });
 const winOf = (e) => BrowserWindow.fromWebContents(e.sender);
 
 ipcMain.handle('get-initial', (e) => state.get(e.sender.id)?.initial || { files: [], activePath: null });

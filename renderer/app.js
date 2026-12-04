@@ -535,19 +535,22 @@
   }
 
   // ---------- page -> Markdown (live editing) ----------
-  function syncFromRich() {
-    clearTimeout(richTimer);
-    if (!richPending) return;
-    richPending = false;
-    const copy = preview.cloneNode(true);
+  // copy = a clone of the page (it is changed here)
+  function pageToMarkdown(copy) {
     copy.querySelectorAll('td br, th br').forEach((b) => b.remove()); // empty table cells hold a <br>
     copy.querySelectorAll('.front-matter').forEach((f) => f.remove()); // put back below, unchanged
     copy.querySelectorAll('.mermaid-block').forEach((d) => { d.textContent = 'diagram'; }); // (not empty: Turndown skips empty elements)
     keptBlocks = [];
-    let md = putBackKept(tidy(td.turndown(copy.innerHTML.replace(/\u200B/g, ''))));
+    let md = putBackKept(tidy(td.turndown(copy.innerHTML.replace(/​/g, ''))));
     if (md.trim()) md = md.replace(/\s+$/, '') + '\n'; else md = '';
     if (frontMatter) md = md ? frontMatter + md : frontMatter.replace(/\n+$/, '') + '\n';
-    editor.value = md;
+    return md;
+  }
+  function syncFromRich() {
+    clearTimeout(richTimer);
+    if (!richPending) return;
+    richPending = false;
+    editor.value = pageToMarkdown(preview.cloneNode(true));
     updateStats();
     updateTitle();
     buildOutline();
@@ -1064,7 +1067,7 @@
     callout: { src: () => showCalloutMenu('src'), rich: () => showCalloutMenu('rich') },
     math: { src: () => insertMathSrc(), rich: () => insertMathRich() },
     diagram: { src: () => insertDiagramSrc(), rich: () => insertDiagramRich() },
-    undo: { src: () => { editor.focus(); document.execCommand('undo'); }, rich: () => exec('undo') },
+    undo: { src: () => { if (aiTryUndo()) return; editor.focus(); document.execCommand('undo'); }, rich: () => { if (!aiTryUndo()) exec('undo'); } },
   };
 
   const svg = (d) => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
@@ -1465,6 +1468,7 @@
     if (!it || !it.enabled || it.type === 'separator') return;
     if (it.submenu) { subOpen = path[1]; subHot = 0; renderMenubar(); return; }
     closeMenus();
+    if (it.label === 'Undo' && aiTryUndo()) return; // Edit > Undo straight after Claude's change
     window.api.menuClick(path);
   }
 
@@ -2435,6 +2439,7 @@
     renderRecent();
     markCurrentHeading();
     if (t.outside) setTimeout(() => { if (active === t) askReload(t); }, 0);
+    aiTabChanged();
   }
 
   // The textarea works in \n, so normalise here and put the file's own line endings / BOM back on save
@@ -2891,6 +2896,432 @@
     if (e.key === 'F3' && findOpen()) { e.preventDefault(); stepFind(e.shiftKey ? -1 : 1); }
   });
 
+  // ---------- Ask Claude (Ctrl+J) ----------
+  // A prompt bar above the status bar. It works on the selected text, or the whole document when
+  // nothing is selected. Everything is done on the Markdown: the selection on the page is mapped
+  // to its Markdown with two marker characters, the answer is shown as a change to accept or
+  // reject, and Replace puts it in (Ctrl+Z straight after takes it out again).
+  const aiBar = $('ai-bar');
+  const aiInput = $('ai-input');
+  const aiDiff = $('ai-diff');
+  const AI_START = '', AI_END = '';
+  let aiSel = null;      // where the selection was: { kind: 'rich', range } | { kind: 'src', start, end } | null (whole document)
+  let aiReq = null;      // the request being answered / last answered
+  let aiNextId = 1;
+  let aiUndo = null;     // { tab, before, after } after Replace / Insert
+  const aiHistory = [];
+  let aiHistPos = -1;
+
+  const aiOpen = () => !aiBar.hidden;
+  const words = (s) => (s.match(/\S+/g) || []).length;
+
+  // Remember what is selected in the document while the bar is open (the selection itself goes
+  // when the prompt box gets the focus)
+  function aiNoteSelection() {
+    if (!aiOpen()) return;
+    const ae = document.activeElement;
+    if (ae === editor) {
+      aiSel = editor.selectionStart !== editor.selectionEnd ? { kind: 'src', start: editor.selectionStart, end: editor.selectionEnd } : null;
+    } else if (ae === preview || preview.contains(ae)) {
+      const s = window.getSelection();
+      const r = s.rangeCount ? s.getRangeAt(0) : null;
+      aiSel = r && !r.collapsed && preview.contains(r.commonAncestorContainer) && r.toString().trim() ? { kind: 'rich', range: r.cloneRange() } : null;
+    } else return;
+    aiShowScope();
+  }
+  document.addEventListener('selectionchange', () => { if (document.activeElement !== editor) aiNoteSelection(); });
+  ['select', 'mouseup', 'keyup'].forEach((ev) => editor.addEventListener(ev, aiNoteSelection));
+
+  function aiSelText() {
+    if (!aiSel) return '';
+    if (aiSel.kind === 'src') return editor.value.slice(aiSel.start, aiSel.end);
+    return aiSel.range.toString();
+  }
+  // keep showing the text Claude will change once the focus is in the prompt box
+  function aiMark() {
+    if (typeof Highlight === 'undefined' || !CSS.highlights) return;
+    if (aiOpen() && aiSel && aiSel.kind === 'rich') CSS.highlights.set('ai-target', new Highlight(aiSel.range));
+    else CSS.highlights.delete('ai-target');
+  }
+  function aiShowScope() {
+    aiMark();
+    const chip = $('ai-scope');
+    if (aiSel) {
+      const n = words(aiSelText());
+      chip.textContent = `Selection · ${n} word${n === 1 ? '' : 's'}`;
+      chip.title = 'Claude will change the selected text. Click in the document without selecting to use the whole document';
+    } else {
+      chip.textContent = 'Whole document';
+      chip.title = 'Nothing is selected, so Claude will work on the whole document. Select some text to change just that part';
+    }
+  }
+
+  // Markdown inline marks that must open and close inside the text sent
+  function aiBalanced(s) {
+    const count = (re) => (s.match(re) || []).length;
+    return count(/\*\*/g) % 2 === 0 && count(/~~/g) % 2 === 0 && count(/==/g) % 2 === 0 &&
+      count(/`/g) % 2 === 0 && count(/(?<!\\)\$/g) % 2 === 0 && count(/\[/g) === count(/\]/g) && count(/\(/g) === count(/\)/g);
+  }
+
+  // -> { doc, start, end } in the current Markdown, or { error }
+  function aiTarget() {
+    if (mode !== 'read') syncFromRich();
+    const doc = editor.value;
+    if (!aiSel) return { doc, start: 0, end: doc.length, whole: true };
+    let start, end;
+    if (aiSel.kind === 'src') {
+      ({ start, end } = aiSel);
+      if (end > doc.length) return { error: 'The selection has changed. Select the text again.' };
+    } else {
+      const r = aiSel.range;
+      if (!preview.contains(r.startContainer) || !preview.contains(r.endContainer)) return { error: 'The selection has changed. Select the text again.' };
+      // the same path to each end of the selection in a copy of the page, then mark both ends
+      const pathTo = (n) => { const p = []; while (n !== preview) { p.unshift([...n.parentNode.childNodes].indexOf(n)); n = n.parentNode; } return p; };
+      const follow = (root, p) => p.reduce((n, i) => n.childNodes[i], root);
+      const put = (n, off, ch) => {
+        if (n.nodeType === 3) n.data = n.data.slice(0, off) + ch + n.data.slice(off);
+        else n.insertBefore(document.createTextNode(ch), n.childNodes[off] || null);
+      };
+      const copy = preview.cloneNode(true);
+      const sp = pathTo(r.startContainer), ep = pathTo(r.endContainer);
+      put(follow(copy, ep), r.endOffset, AI_END); // the end first, so the start's place doesn't move
+      put(follow(copy, sp), r.startOffset, AI_START);
+      const md = pageToMarkdown(copy);
+      const a = md.indexOf(AI_START), b = md.indexOf(AI_END);
+      if (a < 0 || b < 0 || b < a || md.replace(AI_START, '').replace(AI_END, '') !== doc) {
+        // (e.g. it starts or ends in a diagram or formula): look for the selected text instead
+        const plain = r.toString().trim();
+        const at = plain ? doc.indexOf(plain) : -1;
+        if (at < 0 || doc.indexOf(plain, at + 1) >= 0) return { error: 'This selection can\'t be matched to the Markdown. Select whole paragraphs, or use Split view (Ctrl+3) and select in the Markdown.' };
+        start = at; end = at + plain.length;
+      } else {
+        start = a; end = b - 1;
+      }
+    }
+    // a selection that cuts through **bold**, `code`, [links](…) etc. is widened to whole lines
+    if (!aiBalanced(doc.slice(start, end))) {
+      start = doc.lastIndexOf('\n', start - 1) + 1;
+      const nl = doc.indexOf('\n', end);
+      end = nl < 0 ? doc.length : nl;
+    }
+    return { doc, start, end, whole: false };
+  }
+
+  function aiShow(focus = true) {
+    if (!aiOpen()) {
+      // the selection now, before the prompt box takes the focus
+      const ae = document.activeElement;
+      if (ae !== editor && ae !== preview && !preview.contains(ae)) {
+        const s = window.getSelection();
+        if (!(s.rangeCount && preview.contains(s.getRangeAt(0).commonAncestorContainer))) aiSel = null;
+      }
+      aiBar.hidden = false;
+      aiNoteSelection();
+      if (!aiSel) aiShowScope();
+      aiCheckProvider();
+    }
+    if (focus) { aiInput.focus(); aiInput.select(); }
+  }
+  function aiHide() {
+    aiStopRun();
+    aiClearResult();
+    aiBar.hidden = true;
+    aiMark();
+    if (mode === 'split' && lastTarget === 'src') editor.focus(); else preview.focus();
+  }
+
+  let aiChecked = null;
+  async function aiCheckProvider() {
+    if (aiChecked && aiChecked.found) return;
+    aiChecked = await window.api.aiCheck();
+    if (!aiChecked.found) aiError('not-found');
+  }
+
+  function aiAutoGrow() {
+    aiInput.style.height = 'auto';
+    aiInput.style.height = Math.min(aiInput.scrollHeight + 2, window.innerHeight * 0.3) + 'px';
+  }
+  aiInput.addEventListener('input', aiAutoGrow);
+
+  function aiSetBusy(busy) {
+    $('ai-send').hidden = busy;
+    $('ai-stop').hidden = !busy;
+    aiInput.disabled = busy;
+    for (const id of ['ai-accept', 'ai-insert', 'ai-copy', 'ai-retry']) $(id).disabled = busy;
+    aiDiff.classList.toggle('streaming', busy);
+  }
+  function aiStatus(text, error = false) {
+    const st = $('ai-status');
+    st.textContent = text;
+    st.classList.toggle('error', error);
+  }
+  function aiNote(text) {
+    const n = $('ai-note');
+    n.textContent = text;
+    clearTimeout(aiNote.t);
+    if (text) aiNote.t = setTimeout(() => { n.textContent = ''; }, 5000);
+  }
+  function aiClearResult() {
+    aiReq = null;
+    $('ai-result').hidden = true;
+    aiDiff.textContent = '';
+    aiStatus('');
+    aiNote('');
+  }
+
+  function aiSend(instruction) {
+    instruction = (instruction ?? aiInput.value).trim();
+    if (!instruction) { aiInput.focus(); return; }
+    aiStopRun();
+    const tg = aiTarget();
+    $('ai-result').hidden = false;
+    aiDiff.textContent = '';
+    aiNote('');
+    if (tg.error) { aiStatus(tg.error, true); aiShowButtons(false); return; }
+    const text = tg.doc.slice(tg.start, tg.end);
+    if (!text.trim()) { aiStatus(tg.whole ? 'The document is empty.' : 'The selection is empty.', true); aiShowButtons(false); return; }
+    if (aiHistory[0] !== instruction) aiHistory.unshift(instruction);
+    aiHistory.length = Math.min(aiHistory.length, 30);
+    aiHistPos = -1;
+    aiReq = { id: aiNextId++, instruction, tab: active, doc: tg.doc, start: tg.start, end: tg.end, original: text, whole: tg.whole, answer: '', running: true, result: null };
+    aiStatus('Claude is writing…');
+    aiShowButtons(true);
+    aiSetBusy(true);
+    window.api.aiRun({ id: aiReq.id, instruction, text, documentText: tg.whole ? null : tg.doc });
+  }
+  function aiShowButtons(on) {
+    for (const id of ['ai-accept', 'ai-insert', 'ai-copy']) $(id).hidden = !on;
+    $('ai-retry').hidden = !on;
+  }
+
+  function aiStopRun() {
+    if (aiReq && aiReq.running) {
+      window.api.aiStop(aiReq.id);
+      aiReq.running = false;
+      aiSetBusy(false);
+    }
+  }
+
+  window.api.onAiEvent((m) => {
+    const r = aiReq;
+    if (!r || m.id !== r.id || !r.running) return;
+    if (m.type === 'text') {
+      r.answer += m.text;
+      aiDiff.textContent = r.answer;
+      aiDiff.scrollTop = aiDiff.scrollHeight;
+      return;
+    }
+    if (m.type !== 'done') return;
+    r.running = false;
+    aiSetBusy(false);
+    if (m.error) { aiError(m.error); return; }
+    r.result = aiClean(m.text != null ? m.text : r.answer, r.original);
+    aiShowDiff(r.original, r.result);
+    const same = r.result === r.original;
+    aiStatus(same ? 'Claude suggests no changes.' : r.whole ? 'Suggested change to the whole document:' : 'Suggested change to the selection:');
+    $('ai-accept').disabled = same;
+    $('ai-insert').disabled = false;
+    if (!same) $('ai-accept').focus(); else aiInput.focus();
+  });
+
+  function aiError(err) {
+    $('ai-result').hidden = false;
+    aiShowButtons(false);
+    aiDiff.textContent = '';
+    if (aiReq && aiReq.instruction) $('ai-retry').hidden = false;
+    if (err === 'not-found') {
+      aiStatus('PageSmithMD can\'t find Claude Code on this computer. Install Claude Code, run "claude" once in a terminal to sign in, then try again.' +
+        ' (If it is installed somewhere unusual, put the path to claude.exe in settings.json as "claudePath".)', true);
+      $('ai-retry').hidden = false;
+      aiChecked = null;
+    } else if (/not logged in|\/login|authenticat|unauthori[sz]ed|invalid api key/i.test(err)) {
+      aiStatus('Claude Code isn\'t signed in. Open a terminal, run "claude" and sign in (type /login), then try again.', true);
+    } else {
+      aiStatus('Claude couldn\'t answer: ' + String(err).slice(0, 600), true);
+    }
+  }
+
+  // Tidy the answer: no code fence around it, and the same blank space at each end as the text it replaces
+  function aiClean(answer, original) {
+    let t = answer.replace(/\r\n/g, '\n');
+    const fence = /^\s*(```|~~~)(?:markdown|md)?[ \t]*\n([\s\S]*?)\n\1\s*$/i.exec(t);
+    if (fence && !/^\s*(```|~~~)/.test(original)) t = fence[2];
+    t = t.replace(/^\s*<text>\s*\n?/, '').replace(/\n?\s*<\/text>\s*$/, '');
+    if (!t.trim()) return original;
+    const lead = /^\s*/.exec(original)[0], trail = /\s*$/.exec(original)[0];
+    return lead + t.trim() + trail;
+  }
+
+  // ---- word-by-word difference, for showing the suggestion ----
+  function aiDiffOps(a, b) {
+    const tok = (s) => s.match(/[\p{L}\p{N}_'’]+|\s+|[^\p{L}\p{N}_\s]/gu) || [];
+    const lines = (s) => s.match(/[^\n]*\n|[^\n]+$/g) || [];
+    let A = tok(a), B = tok(b);
+    if (A.length * B.length > 4e6) { A = lines(a); B = lines(b); }
+    let p = 0;
+    while (p < A.length && p < B.length && A[p] === B[p]) p++;
+    let q = 0;
+    while (q < A.length - p && q < B.length - p && A[A.length - 1 - q] === B[B.length - 1 - q]) q++;
+    const ops = [];
+    if (p) ops.push(['=', A.slice(0, p).join('')]);
+    const a2 = A.slice(p, A.length - q), b2 = B.slice(p, B.length - q);
+    const n = a2.length, m = b2.length;
+    if (n * m > 4e6) {
+      if (n) ops.push(['-', a2.join('')]);
+      if (m) ops.push(['+', b2.join('')]);
+    } else {
+      // longest common subsequence, then walk it
+      const w = m + 1;
+      const dp = new Uint32Array((n + 1) * w);
+      for (let i = n - 1; i >= 0; i--) {
+        for (let j = m - 1; j >= 0; j--) {
+          dp[i * w + j] = a2[i] === b2[j] ? dp[(i + 1) * w + j + 1] + 1 : Math.max(dp[(i + 1) * w + j], dp[i * w + j + 1]);
+        }
+      }
+      let i = 0, j = 0;
+      while (i < n || j < m) {
+        if (i < n && j < m && a2[i] === b2[j]) { ops.push(['=', a2[i]]); i++; j++; }
+        else if (j < m && (i === n || dp[i * w + j + 1] >= dp[(i + 1) * w + j])) { ops.push(['+', b2[j]]); j++; }
+        else { ops.push(['-', a2[i]]); i++; }
+      }
+    }
+    if (q) ops.push(['=', A.slice(A.length - q).join('')]);
+    // group each run of changes into one removal and one addition; a lone space (or a short
+    // word) between two changes joins them, so the result reads as phrases, not confetti
+    const out = [];
+    let del = '', ins = '';
+    const flush = () => { if (del) out.push(['-', del]); if (ins) out.push(['+', ins]); del = ins = ''; };
+    for (let k = 0; k < ops.length; k++) {
+      const [t, s] = ops[k];
+      if (t === '-') del += s;
+      else if (t === '+') ins += s;
+      else if ((del || ins) && k < ops.length - 1 && /^\s*$/.test(s) && !s.includes('\n')) { del += s; ins += s; }
+      else { flush(); out.push(['=', s]); }
+    }
+    flush();
+    return out;
+  }
+  function aiShowDiff(a, b) {
+    aiDiff.textContent = '';
+    for (const [t, s] of aiDiffOps(a, b)) {
+      if (t === '=') { aiDiff.appendChild(document.createTextNode(s)); continue; }
+      const span = document.createElement('span');
+      span.className = t === '-' ? 'ai-del' : 'ai-ins';
+      span.textContent = s;
+      aiDiff.appendChild(span);
+    }
+    const first = aiDiff.querySelector('.ai-del, .ai-ins');
+    aiDiff.scrollTop = first ? Math.max(0, first.offsetTop - aiDiff.offsetTop - 30) : 0;
+  }
+
+  // ---- putting the suggestion in ----
+  function aiSetDoc(text) {
+    const keep = previewPane.scrollTop;
+    editor.value = text;
+    richPending = false;
+    render();
+    previewPane.scrollTop = keep;
+    updateTitle();
+  }
+  function aiApply(how) {
+    const r = aiReq;
+    if (!r || r.result == null || r.tab !== active) return;
+    if (!isEditable()) setMode('edit'); // asked to change the document, so leave Read view
+    syncFromRich();
+    const doc = editor.value;
+    let start = r.start, end = r.end;
+    if (doc !== r.doc) {
+      // the document was changed meanwhile: find the text again, if it is there just once
+      const at = doc.indexOf(r.original);
+      if (at < 0 || doc.indexOf(r.original, at + 1) >= 0) { aiNote('The text has changed since you asked, so it can\'t be put back safely. Copy the suggestion instead.'); return; }
+      start = at; end = at + r.original.length;
+    }
+    let next;
+    if (how === 'insert') {
+      // after the paragraph the selection ends in
+      let at = r.whole ? doc.length : doc.indexOf('\n\n', end);
+      if (at < 0) at = doc.length;
+      const before = doc.slice(0, at).replace(/\s+$/, '');
+      const after = doc.slice(at).replace(/^\s+/, '');
+      next = before + (before ? '\n\n' : '') + r.result.trim() + '\n' + (after ? '\n' + after : '');
+    } else {
+      next = doc.slice(0, start) + r.result + doc.slice(end);
+    }
+    if (next === doc) return;
+    aiUndo = { tab: active, before: doc, after: next };
+    aiSetDoc(next);
+    aiSel = null;
+    aiClearResult();
+    aiShowScope();
+    aiInput.value = '';
+    aiAutoGrow();
+    $('saved').textContent = (how === 'insert' ? 'Claude\'s text added' : 'Claude\'s change made') + ' — Ctrl+Z takes it out';
+    if (mode === 'split' && lastTarget === 'src') editor.focus(); else preview.focus();
+  }
+  // Ctrl+Z straight after Replace / Insert (before any other change) puts the old text back
+  function aiTryUndo() {
+    const u = aiUndo;
+    if (!u) return false;
+    if (u.tab !== active) return false;
+    if (mode !== 'read') syncFromRich();
+    if (editor.value !== u.after) { aiUndo = null; return false; }
+    aiUndo = null;
+    aiSetDoc(u.before);
+    $('saved').textContent = 'Claude\'s change taken out';
+    return true;
+  }
+  document.addEventListener('keydown', (e) => {
+    if (e.ctrlKey && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z' && !aiBar.contains(e.target) && aiTryUndo()) {
+      e.preventDefault();
+      e.stopPropagation();
+    }
+  }, true);
+
+  function aiTabChanged() {
+    if (aiReq && aiReq.tab !== active) { aiStopRun(); aiClearResult(); }
+    aiSel = null;
+    if (aiOpen()) aiShowScope();
+  }
+
+  $('ai-btn').addEventListener('click', () => aiShow());
+  $('ai-close').addEventListener('click', aiHide);
+  $('ai-send').addEventListener('click', () => aiSend());
+  $('ai-stop').addEventListener('click', () => { aiStopRun(); aiStatus('Stopped.'); if (aiReq && aiReq.answer) aiDiff.textContent = aiReq.answer; aiShowButtons(false); $('ai-retry').hidden = false; aiInput.focus(); });
+  $('ai-accept').addEventListener('click', () => aiApply('replace'));
+  $('ai-insert').addEventListener('click', () => aiApply('insert'));
+  $('ai-copy').addEventListener('click', async () => {
+    if (!aiReq || aiReq.result == null) return;
+    const b = $('ai-copy');
+    let ok = true;
+    try { await navigator.clipboard.writeText(aiReq.result.trim()); } catch (_) { ok = false; }
+    b.textContent = ok ? 'Copied ✓' : 'Couldn\'t copy';
+    clearTimeout(b.t);
+    b.t = setTimeout(() => { b.textContent = 'Copy'; }, 2000);
+    if (ok) aiNote('Paste it anywhere with Ctrl+V');
+  });
+  $('ai-retry').addEventListener('click', () => aiSend(aiReq ? aiReq.instruction : undefined));
+  $('ai-discard').addEventListener('click', () => { aiStopRun(); aiClearResult(); aiInput.focus(); });
+  aiInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.isComposing) { e.preventDefault(); aiSend(); return; }
+    // earlier instructions, like a command line
+    const atTop = aiInput.selectionStart === 0 || !aiInput.value.slice(0, aiInput.selectionStart).includes('\n');
+    const atEnd = !aiInput.value.slice(aiInput.selectionEnd).includes('\n');
+    if (e.key === 'ArrowUp' && atTop && aiHistory.length && aiHistPos < aiHistory.length - 1) {
+      e.preventDefault(); aiInput.value = aiHistory[++aiHistPos]; aiAutoGrow();
+    } else if (e.key === 'ArrowDown' && atEnd && aiHistPos >= 0) {
+      e.preventDefault(); aiHistPos--; aiInput.value = aiHistPos >= 0 ? aiHistory[aiHistPos] : ''; aiAutoGrow();
+    }
+  });
+  aiBar.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (aiReq && aiReq.running) $('ai-stop').click();
+      else if (!$('ai-result').hidden) { aiClearResult(); aiInput.focus(); } else aiHide();
+    } else if (e.key === 'Enter' && e.ctrlKey && aiReq && aiReq.result != null && !$('ai-accept').disabled) {
+      e.preventDefault(); aiApply('replace');
+    }
+  });
+
   window.api.onOpenFile(openDoc);
   window.api.onCommand(async (cmd) => {
     switch (cmd) {
@@ -2915,6 +3346,7 @@
       case 'md-shortcuts-off': mdShortcuts = false; return;
       case 'find': return openFind(false);
       case 'replace': return openFind(true);
+      case 'ai-open': return aiOpen() && aiBar.contains(document.activeElement) && !aiReq ? aiHide() : aiShow();
     }
   });
 

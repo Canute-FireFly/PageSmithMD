@@ -5,6 +5,16 @@ and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+- **Ask Claude** (Ctrl+J, Edit > Ask Claude…, or ✦ Ask Claude in the status bar): a prompt bar at
+  the bottom of the window. Select some text (or nothing, for the whole document), type what you
+  want, e.g. "make this shorter" or "fix the spelling", and press Enter. The suggestion streams in
+  and is shown as a change (removed / added) to Replace, Insert after, Copy, Try again or Discard.
+  Ctrl+Z straight after takes Claude's change out again. Stop (or Esc) halts it part-way.
+  It uses the Claude Code command-line tool, which must be installed and signed in; Claude only
+  gets the text and has no tools, so it can't read or change files. Optional `claudePath` and
+  `aiModel` in settings.json.
+
 ## [0.10.0] - 2026-11-27
 
 ### Added

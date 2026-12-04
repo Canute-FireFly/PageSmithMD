@@ -60,7 +60,31 @@
     </section>
   </main>
   </div>
-  <footer id="status"><span id="stats"></span><span class="status-right"><span id="saved"></span><button type="button" id="theme-btn"></button></span></footer>
+  <section id="ai-bar" hidden aria-label="Ask Claude">
+    <div id="ai-result" hidden>
+      <div class="ai-result-head">
+        <span id="ai-status" aria-live="polite"></span>
+        <span class="ai-legend"><span class="ai-del">removed</span> <span class="ai-ins">added</span></span>
+      </div>
+      <div id="ai-diff" tabindex="0" aria-label="Suggested change"></div>
+      <div class="ai-actions">
+        <button type="button" id="ai-accept" class="primary" title="Put the suggestion in the document in place of the text (Ctrl+Enter). Ctrl+Z takes it out again">Replace</button>
+        <button type="button" id="ai-insert" title="Keep your text and add the suggestion after it (after the paragraph, or at the end of the document)">Insert after</button>
+        <button type="button" id="ai-copy" title="Copy the suggestion, to paste it somewhere else">Copy</button>
+        <button type="button" id="ai-retry" title="Ask again">Try again</button>
+        <button type="button" id="ai-discard" title="Throw the suggestion away (Esc)">Discard</button>
+        <span id="ai-note"></span>
+      </div>
+    </div>
+    <div class="ai-row">
+      <span id="ai-scope" title="What Claude will change"></span>
+      <textarea id="ai-input" rows="1" placeholder="Ask Claude to change the text… e.g. “make this shorter”, “fix the spelling”, “turn this into a table”" aria-label="Instruction for Claude" spellcheck="true"></textarea>
+      <button type="button" id="ai-send" class="primary" title="Send (Enter). Shift+Enter for a new line">Send</button>
+      <button type="button" id="ai-stop" hidden title="Stop">Stop</button>
+      <button type="button" id="ai-close" title="Close the prompt bar and go back to the document (Esc)" aria-label="Close">&times;</button>
+    </div>
+  </section>
+  <footer id="status"><span id="stats"></span><span class="status-right"><span id="saved"></span><button type="button" id="ai-btn" title="Ask Claude to change the selected text, or the whole document (Ctrl+J)">✦ Ask Claude</button><button type="button" id="theme-btn"></button></span></footer>
 
   <dialog id="dlg">
     <form method="dialog" id="dlg-form">

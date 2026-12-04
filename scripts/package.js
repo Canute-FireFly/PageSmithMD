@@ -18,7 +18,7 @@ packager({
   overwrite: true,
   prune: true,
   icon: path.join(root, 'build', 'icon.ico'),
-  ignore: [/^\/dist/, /^\/release/,/^\/scripts/, /^\/build\/icon\.png/, /^\/\.git/, /^\/README/],
+  ignore: [/^\/dist/, /^\/release/, /^\/scripts/, /^\/dev-notes/, /^\/build\/icon\.png/, /^\/\.git/, /^\/README/],
 }).then((paths) => {
   // Our licence and the third-party notices next to PageSmithMD.exe (Electron's own LICENSE is already there)
   for (const out of paths) {

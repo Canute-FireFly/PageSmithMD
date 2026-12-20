@@ -13,7 +13,9 @@ if (!app.requestSingleInstanceLock()) {
 const SETTINGS_FILE = path.join(app.getPath('userData'), 'settings.json');
 const MAX_RECENT = 12;
 // session = the tabs open when the app last closed: [{ path, mode }], plus which one was active
-const defaults = { theme: 'system', sidebarOpen: true, recent: [], reopenSession: true, session: [], sessionActive: null, mdShortcuts: true, autoSave: true, markExternal: true, checkUpdates: true, skipVersion: null };
+const defaults = { theme: 'system', sidebarOpen: true, recent: [], reopenSession: true, session: [], sessionActive: null, mdShortcuts: true, autoSave: true, markExternal: true, checkUpdates: true, skipVersion: null,
+  // Ask Claude (Ctrl+J): claudePath = claude.exe/claude.cmd if it isn't found by itself; aiModel = e.g. "sonnet" (empty: Claude's default)
+  aiProvider: 'claude', claudePath: null, aiModel: null };
 let settings = { ...defaults };
 try {
   settings = { ...defaults, ...JSON.parse(fs.readFileSync(SETTINGS_FILE, 'utf8')) };
@@ -302,6 +304,13 @@ async function pickAndOpen(win) {
   if (!r.canceled) r.filePaths.forEach((p) => openPath(p, win));
 }
 
+// the user's standing instructions for Claude, opened as a document (made the first time)
+function openInstructions() {
+  let f;
+  try { f = require('./ai').ensureInstructions(app); } catch (e) { dialog.showErrorBox('PageSmithMD', 'Cannot make the instructions file: ' + e.message); return; }
+  openPath(f, BrowserWindow.getFocusedWindow());
+}
+
 function send(cmd) {
   const w = BrowserWindow.getFocusedWindow();
   if (w) w.webContents.send('cmd', cmd);
@@ -346,6 +355,10 @@ function buildMenu() {
         { type: 'separator' },
         { label: 'Find…', accelerator: 'CmdOrCtrl+F', click: () => send('find') },
         { label: 'Replace…', accelerator: 'CmdOrCtrl+H', click: () => send('replace') },
+        { type: 'separator' },
+        { label: 'Ask Claude…', accelerator: 'CmdOrCtrl+J', click: () => send('ai-open') },
+        { label: 'Chat with Claude', accelerator: 'CmdOrCtrl+Shift+J', click: () => send('chat-toggle') },
+        { label: 'My instructions for Claude…', click: () => openInstructions() },
         { type: 'separator' },
         {
           label: 'Markdown shortcuts while typing', type: 'checkbox', checked: settings.mdShortcuts,
@@ -453,6 +466,8 @@ ipcMain.on('menu-click', (e, path) => {
 });
 
 // ---- IPC ----
+const ai = require('./ai');
+ai.register({ ipcMain, app, settings, saveSettings });
 const winOf = (e) => BrowserWindow.fromWebContents(e.sender);
 
 ipcMain.handle('get-initial', (e) => state.get(e.sender.id)?.initial || { files: [], activePath: null });
@@ -559,7 +574,7 @@ function takeRecovery() {
   });
 }
 
-ipcMain.handle('get-settings', () => ({ theme: settings.theme, sidebarOpen: settings.sidebarOpen, recent: existingRecent(), mdShortcuts: settings.mdShortcuts, autoSave: settings.autoSave, markExternal: settings.markExternal }));
+ipcMain.handle('get-settings', () => ({ theme: settings.theme, sidebarOpen: settings.sidebarOpen, recent: existingRecent(), mdShortcuts: settings.mdShortcuts, autoSave: settings.autoSave, markExternal: settings.markExternal, aiModel: settings.aiModel || null }));
 ipcMain.on('set-theme', (_e, t) => { if (['system', 'light', 'dark'].includes(t)) setTheme(t); });
 ipcMain.on('set-sidebar', (_e, open) => { settings.sidebarOpen = !!open; saveSettings(); });
 ipcMain.on('remove-recent', (_e, p) => {

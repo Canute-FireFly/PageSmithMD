@@ -12,4 +12,10 @@ Remove-ItemProperty 'HKCU:\Software\RegisteredApplications' -Name 'PageSmithMD'
 foreach ($ext in '.md', '.markdown', '.mdown', '.mkd') {
     Remove-ItemProperty "$cls\$ext\OpenWithProgids" -Name 'PageSmithMD.md'
 }
+Remove-Item "$cls\.md\ShellNew" -Recurse -Force
+if ((Get-ItemProperty "$cls\.md").'(default)' -eq 'PageSmithMD.md') {
+    Remove-ItemProperty "$cls\.md" -Name '(default)'
+}
+Add-Type -Namespace Win32 -Name Shell -MemberDefinition '[DllImport("shell32.dll")] public static extern void SHChangeNotify(int e, int f, IntPtr a, IntPtr b);'
+[Win32.Shell]::SHChangeNotify(0x08000000, 0, [IntPtr]::Zero, [IntPtr]::Zero)
 Write-Host 'Uninstalled.'

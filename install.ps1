@@ -2,6 +2,7 @@
 # Users should use PageSmithMD-Setup-<version>.exe from the Releases page instead; do not mix the two.
 #  - copies the built app to %LOCALAPPDATA%\Programs\PageSmithMD
 #  - registers it as an app for .md / .markdown / .mdown / .mkd files ("Open with")
+#  - adds "New > Markdown document" to the Explorer right-click menu
 #  - creates Start menu and Desktop shortcuts
 # Run:  powershell -ExecutionPolicy Bypass -File install.ps1
 $ErrorActionPreference = 'Stop'
@@ -44,6 +45,14 @@ foreach ($ext in '.md', '.markdown', '.mdown', '.mkd') {
     New-ItemProperty -Path "$cls\$ext\OpenWithProgids" -Name $progId -Value ([byte[]]@()) -PropertyType None -Force | Out-Null
     Set-ItemProperty -Path "$capKey\FileAssociations" -Name $ext -Value $progId
 }
+
+# --- "New > Markdown document" in the Explorer right-click menu ---
+# The menu shows the name of the .md file type, so give .md our type if it has none yet.
+if (-not (Get-ItemProperty -Path "$cls\.md" -Name '(default)' -ErrorAction SilentlyContinue).'(default)') {
+    Set-ItemProperty -Path "$cls\.md" -Name '(default)' -Value $progId
+}
+New-Item -Path "$cls\.md\ShellNew" -Force | Out-Null
+Set-ItemProperty -Path "$cls\.md\ShellNew" -Name 'NullFile' -Value ''
 
 # --- shortcuts ---
 $ws = New-Object -ComObject WScript.Shell
